@@ -1,32 +1,36 @@
 SRC := src
 OBJ := obj
 BIN := bin
-EXECUTABLE:= filesys
+EXECUTABLE := filesys
 
 SRCS := $(wildcard $(SRC)/*.c)
 OBJS := $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS))
-INCS := -Iinclude/
-DIRS := $(OBJ)/ $(BIN)/
 EXEC := $(BIN)/$(EXECUTABLE)
 
 CC := gcc
-CFLAGS := -g -Wall -std=c99 $(INCS)
+CPPFLAGS := -Iinclude
+CFLAGS := -std=c99 -Wall -Wextra -pedantic -g
 LDFLAGS :=
 
 all: $(EXEC)
 
-$(EXEC): $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) -o $(EXEC)
+$(EXEC): $(OBJS) | $(BIN)
+	$(CC) $(CFLAGS) $(OBJS) $(LDFLAGS) -o $@
 
-$(OBJ)/%.o: $(SRC)/%.c
-	$(CC) $(CFLAGS) -c $< -o $@
+$(OBJ)/%.o: $(SRC)/%.c | $(OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 run: $(EXEC)
-	$(EXEC)
+	@if [ -z "$(IMAGE)" ]; then \
+		echo "usage make run IMAGE=fat32.img"; \
+		exit 1; \
+	fi
+	$(EXEC) $(IMAGE)
 
 clean:
-	rm $(OBJ)/*.o $(EXEC)
+	$(RM) $(OBJS) $(EXEC)
 
-$(shell mkdir -p $(DIRS))
+$(OBJ) $(BIN):
+	mkdir -p $@
 
-.PHONY: run clean all
+.PHONY: all clean run

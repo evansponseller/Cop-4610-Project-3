@@ -1,6 +1,8 @@
 # FAT32 File System Utility
 
-[Description]
+A user-space C shell that reads and modifies a FAT32 file-system image. Parts 1
+and 2 mount the image, parse its boot sector, provide a shell prompt, and allow
+users to inspect and navigate directories.
 
 ## Group Members
 
@@ -12,12 +14,14 @@
 
 ### Part 1: Mounting the Image
 
-- **Responsibilities**: [Description]
+- **Responsibilities**: Mount the image, parse the FAT32 boot sector, and
+  implement the shell, `info`, and `exit`
 - **Assigned to**: John Doe
 
 ### Part 2: Navigation
 
-- **Responsibilities**: [Description]
+- **Responsibilities**: Traverse directory cluster chains and implement `ls`,
+  `cd`, current-directory state, and path-aware prompts
 - **Assigned to**: Jane Smith
 
 ### Part 3: Create
@@ -49,15 +53,18 @@
 
 ```
 filesys/
-│
-├── src/
-│ ├── lexer.c
-│ └── ...
-│
 ├── include/
-│ └── lexer.h
-│ └── ...
-│
+│   ├── directory.h
+│   ├── fat32.h
+│   └── lexer.h
+├── src/
+│   ├── directory.c
+│   ├── fat32.c
+│   ├── lexer.c
+│   └── main.c
+├── bin/
+│   └── filesys
+├── obj/
 ├── README.md
 └── Makefile
 ```
@@ -66,32 +73,42 @@ filesys/
 
 ### Requirements
 
-- **Compiler**: e.g., `gcc` for C/C++, `rustc` for Rust.
-- **Dependencies**: List any libraries or frameworks necessary (rust only).
+- GCC with C99 support
+- GNU Make
+- A FAT32 image file
 
 ### Compilation
-
-For a C/C++ example:
 
 ```bash
 make
 ```
 
-This will build the executable in ...
+This creates `bin/filesys`.
 
 ### Execution
 
 ```bash
-make run
+./bin/filesys fat32.img
 ```
 
-This will run the program ...
+The Makefile also provides:
+
+```bash
+make run IMAGE=fat32.img
+```
+
+Parts 1 and 2 support these shell commands:
+
+```text
+info
+ls
+cd DIRNAME
+exit
+```
 
 ## Bugs
 
-- **Bug 1**: This is bug 1.
-- **Bug 2**: This is bug 2.
-- **Bug 3**: This is bug 3.
+- Parts 3 through 6 are not implemented yet.
 
 ## Extra Credit
 

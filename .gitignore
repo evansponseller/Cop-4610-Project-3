@@ -1,2 +1,5 @@
 Resources
 fat32.img.tar.gz
+/bin/
+/obj/
+fat32*.img
