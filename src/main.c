@@ -1,7 +1,11 @@
 #include "directory.h"
 #include "fat32.h"
 #include "lexer.h"
+#include "open_files.h"
 
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +81,51 @@ static int command_ls(Fat32 *file_system, const ShellState *state)
     return result == 0;
 }
 
+static int parse_unsigned_value(const char *input, uint64_t *value)
+{
+    char *end;
+    unsigned long long parsed;
+
+    if (input[0] == '-' || input[0] == '\0') {
+        return 0;
+    }
+    errno = 0;
+    parsed = strtoull(input, &end, 10);
+    if (errno != 0 || *end != '\0') {
+        return 0;
+    }
+    *value = (uint64_t)parsed;
+    return 1;
+}
+
+static int build_image_path(const ShellState *state, const char *name,
+                            char output[OPEN_FILE_PATH_SIZE])
+{
+    size_t used;
+    size_t index;
+    size_t length;
+
+    output[0] = '/';
+    output[1] = '\0';
+    used = 1;
+    for (index = 0; index < state->depth; index++) {
+        length = strlen(state->path[index]);
+        if (used + length + 1 >= OPEN_FILE_PATH_SIZE) {
+            return 0;
+        }
+        memcpy(output + used, state->path[index], length);
+        used += length;
+        output[used++] = '/';
+        output[used] = '\0';
+    }
+    length = strlen(name);
+    if (used + length >= OPEN_FILE_PATH_SIZE) {
+        return 0;
+    }
+    memcpy(output + used, name, length + 1);
+    return 1;
+}
+
 static int command_cd(Fat32 *file_system, ShellState *state,
                       const char *directory_name)
 {
@@ -149,11 +198,15 @@ static int run_shell(Fat32 *file_system, const char *image_name)
     char *input;
     tokenlist *tokens;
     ShellState state;
+    OpenFileTable open_files;
+    char file_path[OPEN_FILE_PATH_SIZE];
+    uint64_t numeric_value;
     int should_exit;
 
     //start navigation at the root cluster
     memset(&state, 0, sizeof(state));
     state.current_cluster = file_system->root_cluster;
+    open_files_init(&open_files);
     should_exit = 0;
 
     while (!should_exit) {
@@ -194,6 +247,46 @@ static int run_shell(Fat32 *file_system, const char *image_name)
         } else if (strcmp(tokens->items[0], "cd") == 0) {
             if (has_argument_count(tokens, 2)) {
                 command_cd(file_system, &state, tokens->items[1]);
+            }
+        } else if (strcmp(tokens->items[0], "open") == 0) {
+            if (has_argument_count(tokens, 3)) {
+                if (build_image_path(&state, tokens->items[1], file_path)) {
+                    open_file_open(file_system, &open_files,
+                                   state.current_cluster, tokens->items[1],
+                                   file_path, tokens->items[2]);
+                } else {
+                    fprintf(stderr, "error file path is too long\n");
+                }
+            }
+        } else if (strcmp(tokens->items[0], "close") == 0) {
+            if (has_argument_count(tokens, 2)) {
+                open_file_close(file_system, &open_files,
+                                state.current_cluster, tokens->items[1]);
+            }
+        } else if (strcmp(tokens->items[0], "lsof") == 0) {
+            if (has_argument_count(tokens, 1)) {
+                open_file_list(&open_files);
+            }
+        } else if (strcmp(tokens->items[0], "lseek") == 0) {
+            if (has_argument_count(tokens, 3)) {
+                if (!parse_unsigned_value(tokens->items[2], &numeric_value)
+                    || numeric_value > UINT32_MAX) {
+                    fprintf(stderr, "error invalid file offset\n");
+                } else {
+                    open_file_seek(file_system, &open_files,
+                                   state.current_cluster, tokens->items[1],
+                                   (uint32_t)numeric_value);
+                }
+            }
+        } else if (strcmp(tokens->items[0], "read") == 0) {
+            if (has_argument_count(tokens, 3)) {
+                if (!parse_unsigned_value(tokens->items[2], &numeric_value)) {
+                    fprintf(stderr, "error invalid read size\n");
+                } else {
+                    open_file_read(file_system, &open_files,
+                                   state.current_cluster, tokens->items[1],
+                                   numeric_value);
+                }
             }
         } else {
             fprintf(stderr, "error unknown command %s\n",

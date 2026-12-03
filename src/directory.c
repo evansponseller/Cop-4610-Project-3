@@ -254,9 +254,9 @@ int directory_find_entry(Fat32 *file_system, uint32_t directory_cluster,
     DirectoryIterator iterator;
     int result;
 
-    //search every cluster in the current directory
+    //if it cannot be formatted into 8.3, it cannot exist in short-name FAT32
     if (!directory_make_short_name(name, short_name)) {
-        return -2;
+        return 0;
     }
 
     directory_iterator_init(&iterator, directory_cluster);
