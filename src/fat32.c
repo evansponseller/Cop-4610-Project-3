@@ -197,17 +197,17 @@ void fat32_close(Fat32 *file_system)
 
 void fat32_print_info(const Fat32 *file_system)
 {
-    printf("position of root cluster: %" PRIu32 "\n",
+    printf("position of root cluster (in cluster #): %" PRIu32 "\n",
            file_system->root_cluster);
     printf("bytes per sector: %" PRIu16 "\n",
            file_system->bytes_per_sector);
     printf("sectors per cluster: %" PRIu8 "\n",
            file_system->sectors_per_cluster);
-    printf("total clusters in data region: %" PRIu64 "\n",
+    printf("total # of clusters in data region: %" PRIu64 "\n",
            file_system->total_clusters);
-    printf("entries in one fat: %" PRIu64 "\n",
+    printf("# of entries in one FAT: %" PRIu64 "\n",
            file_system->entries_per_fat);
-    printf("size of image in bytes: %" PRIu64 "\n",
+    printf("size of image (in bytes): %" PRIu64 "\n",
            file_system->image_size);
 }
 
