@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define DIRECTORY_ENTRY_SIZE 32
 #define DELETED_ENTRY 0xe5
@@ -21,6 +22,20 @@ static uint32_t read_u32_le(const unsigned char *bytes)
            | ((uint32_t)bytes[1] << 8)
            | ((uint32_t)bytes[2] << 16)
            | ((uint32_t)bytes[3] << 24);
+}
+
+static void write_u16_le(unsigned char *bytes, uint16_t value)
+{
+    //encode a two byte little endian value
+    bytes[0] = (unsigned char)(value & 0xff);
+    bytes[1] = (unsigned char)((value >> 8) & 0xff);
+}
+
+static void write_u32_le(unsigned char *bytes, uint32_t value)
+{
+    //encode a four byte little endian value
+    write_u16_le(bytes, (uint16_t)(value & 0xffff));
+    write_u16_le(&bytes[2], (uint16_t)(value >> 16));
 }
 
 static void parse_entry(DirectoryEntry *entry,
@@ -270,4 +285,127 @@ int directory_find_entry(Fat32 *file_system, uint32_t directory_cluster,
     }
 
     return result;
+}
+
+static int find_slot_in_chain(Fat32 *file_system, uint32_t directory_cluster,
+                              uint64_t *slot_offset, uint32_t *last_cluster)
+{
+    unsigned char first_byte;
+    uint64_t clusters_visited;
+    uint64_t offset;
+    uint64_t position;
+    uint32_t cluster;
+    uint32_t next_cluster;
+
+    //scan every entry for a free or deleted slot
+    cluster = directory_cluster;
+    clusters_visited = 0;
+    while (fat32_is_valid_cluster(file_system, cluster)) {
+        offset = fat32_cluster_offset(file_system, cluster);
+        for (position = 0; position < file_system->cluster_size;
+             position += DIRECTORY_ENTRY_SIZE) {
+            if (!fat32_read_at(file_system, offset + position,
+                               &first_byte, 1)) {
+                return -1;
+            }
+            if (first_byte == FREE_ENTRY || first_byte == DELETED_ENTRY) {
+                *slot_offset = offset + position;
+                return 1;
+            }
+        }
+
+        *last_cluster = cluster;
+        clusters_visited++;
+        if (clusters_visited >= file_system->total_clusters
+            || !fat32_get_next_cluster(file_system, cluster,
+                                       &next_cluster)) {
+            return -1;
+        }
+        if (fat32_is_end_of_chain(next_cluster)) {
+            return 0;
+        }
+        cluster = next_cluster;
+    }
+    return -1;
+}
+
+int directory_find_free_slot(Fat32 *file_system, uint32_t directory_cluster,
+                             uint64_t *slot_offset)
+{
+    uint32_t last_cluster;
+    uint32_t new_cluster;
+    int result;
+
+    result = find_slot_in_chain(file_system, directory_cluster,
+                                slot_offset, &last_cluster);
+    if (result < 0) {
+        fprintf(stderr, "error cannot read directory cluster chain\n");
+        return 0;
+    }
+    if (result == 1) {
+        return 1;
+    }
+
+    //extend a full directory with one zeroed cluster
+    if (!fat32_allocate_cluster(file_system, &new_cluster)) {
+        return 0;
+    }
+    if (!fat32_set_fat_entry(file_system, last_cluster, new_cluster)) {
+        fprintf(stderr, "error cannot extend directory\n");
+        fat32_free_cluster_chain(file_system, new_cluster);
+        return 0;
+    }
+    *slot_offset = fat32_cluster_offset(file_system, new_cluster);
+    return 1;
+}
+
+static void current_fat_time(uint16_t *fat_date, uint16_t *fat_time)
+{
+    time_t now;
+    struct tm *local;
+
+    //pack the local time into fat date and time fields
+    now = time(NULL);
+    local = localtime(&now);
+    if (local == NULL || local->tm_year < 80) {
+        *fat_date = (uint16_t)((1 << 5) | 1);
+        *fat_time = 0;
+        return;
+    }
+    *fat_date = (uint16_t)(((local->tm_year - 80) << 9)
+                           | ((local->tm_mon + 1) << 5)
+                           | local->tm_mday);
+    *fat_time = (uint16_t)((local->tm_hour << 11)
+                           | (local->tm_min << 5)
+                           | (local->tm_sec / 2));
+}
+
+int directory_write_entry(Fat32 *file_system, uint64_t slot_offset,
+                          const unsigned char name[DIRECTORY_NAME_SIZE],
+                          uint8_t attributes, uint32_t first_cluster,
+                          uint32_t file_size)
+{
+    unsigned char raw[DIRECTORY_ENTRY_SIZE];
+    uint16_t fat_date;
+    uint16_t fat_time;
+
+    //build a complete short name entry before writing it
+    memset(raw, 0, sizeof(raw));
+    memcpy(raw, name, DIRECTORY_NAME_SIZE);
+    raw[11] = attributes;
+    current_fat_time(&fat_date, &fat_time);
+    write_u16_le(&raw[14], fat_time);
+    write_u16_le(&raw[16], fat_date);
+    write_u16_le(&raw[18], fat_date);
+    write_u16_le(&raw[20], (uint16_t)(first_cluster >> 16));
+    write_u16_le(&raw[22], fat_time);
+    write_u16_le(&raw[24], fat_date);
+    write_u16_le(&raw[26], (uint16_t)(first_cluster & 0xffff));
+    write_u32_le(&raw[28], file_size);
+
+    if (!fat32_write_at(file_system, slot_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot write directory entry\n");
+        return 0;
+    }
+    return 1;
 }

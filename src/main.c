@@ -1,3 +1,4 @@
+#include "commands.h"
 #include "directory.h"
 #include "fat32.h"
 #include "lexer.h"
@@ -247,6 +248,16 @@ static int run_shell(Fat32 *file_system, const char *image_name)
         } else if (strcmp(tokens->items[0], "cd") == 0) {
             if (has_argument_count(tokens, 2)) {
                 command_cd(file_system, &state, tokens->items[1]);
+            }
+        } else if (strcmp(tokens->items[0], "mkdir") == 0) {
+            if (has_argument_count(tokens, 2)) {
+                command_mkdir(file_system, state.current_cluster,
+                              tokens->items[1]);
+            }
+        } else if (strcmp(tokens->items[0], "creat") == 0) {
+            if (has_argument_count(tokens, 2)) {
+                command_creat(file_system, state.current_cluster,
+                              tokens->items[1]);
             }
         } else if (strcmp(tokens->items[0], "open") == 0) {
             if (has_argument_count(tokens, 3)) {
