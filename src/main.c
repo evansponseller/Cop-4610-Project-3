@@ -269,6 +269,17 @@ static int run_shell(Fat32 *file_system, const char *image_name)
                 command_rmdir(file_system, &open_files,
                               state.current_cluster, tokens->items[1]);
             }
+        } else if (strcmp(tokens->items[0], "mv") == 0) {
+            if (has_argument_count(tokens, 3)) {
+                command_mv(file_system, &open_files, state.current_cluster,
+                           tokens->items[1], tokens->items[2]);
+            }
+        } else if (strcmp(tokens->items[0], "write") == 0) {
+            if (has_argument_count(tokens, 3)) {
+                command_write(file_system, &open_files,
+                              state.current_cluster, tokens->items[1],
+                              tokens->items[2]);
+            }
         } else if (strcmp(tokens->items[0], "open") == 0) {
             if (has_argument_count(tokens, 3)) {
                 if (build_image_path(&state, tokens->items[1], file_path)) {

@@ -94,36 +94,62 @@ bool add_token(tokenlist *tokens, const char *item)
     return true;
 }
 
+static int is_separator(char character)
+{
+    return character == ' ' || character == '\t';
+}
+
 tokenlist *get_tokens(const char *input)
 {
-    char *copy;
     char *token;
     tokenlist *tokens;
+    size_t length;
+    size_t position;
+    size_t start;
+    int in_quotes;
 
-    //split the input on spaces and tabs
-    copy = malloc(strlen(input) + 1);
-    if (copy == NULL) {
+    //split on spaces and tabs but keep quoted text as one token
+    token = malloc(strlen(input) + 1);
+    if (token == NULL) {
         return NULL;
     }
-    strcpy(copy, input);
-
     tokens = new_tokenlist();
     if (tokens == NULL) {
-        free(copy);
+        free(token);
         return NULL;
     }
 
-    token = strtok(copy, " \t");
-    while (token != NULL) {
+    position = 0;
+    while (input[position] != '\0') {
+        while (is_separator(input[position])) {
+            position++;
+        }
+        if (input[position] == '\0') {
+            break;
+        }
+
+        //copy one token including any quote characters
+        start = position;
+        in_quotes = 0;
+        while (input[position] != '\0'
+               && (in_quotes || !is_separator(input[position]))) {
+            if (input[position] == '"') {
+                in_quotes = !in_quotes;
+            }
+            position++;
+        }
+        length = position - start;
+        memcpy(token, input + start, length);
+        token[length] = '\0';
+
         if (!add_token(tokens, token)) {
-            free(copy);
+            free(token);
             free_tokens(tokens);
             return NULL;
         }
-        token = strtok(NULL, " \t");
     }
 
-    free(copy);
+    free(token);
     return tokens;
 }
 

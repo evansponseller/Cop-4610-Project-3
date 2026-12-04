@@ -49,3 +49,13 @@ int directory_write_entry(Fat32 *file_system, uint64_t slot_offset,
                           uint32_t file_size);
 int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
                            uint64_t entry_offset);
+int directory_update_file(Fat32 *file_system, uint64_t entry_offset,
+                          uint32_t first_cluster, uint32_t file_size);
+int directory_rename_entry(Fat32 *file_system, uint32_t directory_cluster,
+                           uint64_t entry_offset,
+                           const unsigned char name[DIRECTORY_NAME_SIZE]);
+int directory_move_entry(Fat32 *file_system, uint32_t source_directory,
+                         uint64_t entry_offset,
+                         uint32_t destination_directory);
+int directory_set_parent(Fat32 *file_system, uint32_t directory_cluster,
+                         uint32_t parent_cluster);

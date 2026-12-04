@@ -20,3 +20,13 @@ int command_rm(Fat32 *file_system, const OpenFileTable *open_files,
 //delete an empty directory and release its clusters
 int command_rmdir(Fat32 *file_system, const OpenFileTable *open_files,
                   uint32_t directory_cluster, const char *directory_name);
+
+//rename an entry or move it into a directory
+int command_mv(Fat32 *file_system, const OpenFileTable *open_files,
+               uint32_t directory_cluster, const char *source_name,
+               const char *destination_name);
+
+//write a quoted string to an open file
+int command_write(Fat32 *file_system, OpenFileTable *open_files,
+                  uint32_t directory_cluster, const char *file_name,
+                  const char *quoted_text);

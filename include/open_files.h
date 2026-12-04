@@ -57,3 +57,8 @@ int open_file_is_open(const OpenFileTable *table, uint32_t parent_cluster,
 //report whether any open file lives in the given directory
 int open_file_in_directory(const OpenFileTable *table,
                            uint32_t directory_cluster);
+
+//write data starting at the stored offset and grow the file as needed
+int open_file_write(Fat32 *file_system, OpenFileTable *table,
+                    uint32_t parent_cluster, const char *name,
+                    const char *data, size_t length);
