@@ -47,3 +47,5 @@ int directory_write_entry(Fat32 *file_system, uint64_t slot_offset,
                           const unsigned char name[DIRECTORY_NAME_SIZE],
                           uint8_t attributes, uint32_t first_cluster,
                           uint32_t file_size);
+int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
+                           uint64_t entry_offset);

@@ -409,3 +409,54 @@ int directory_write_entry(Fat32 *file_system, uint64_t slot_offset,
     }
     return 1;
 }
+
+#define MAX_LONG_NAME_ENTRIES 20
+
+static int mark_deleted(Fat32 *file_system, uint64_t offset)
+{
+    unsigned char marker = DELETED_ENTRY;
+
+    return fat32_write_at(file_system, offset, &marker, 1);
+}
+
+int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
+                           uint64_t entry_offset)
+{
+    uint64_t long_name_offsets[MAX_LONG_NAME_ENTRIES];
+    size_t long_name_count;
+    size_t index;
+    DirectoryEntry entry;
+    DirectoryIterator iterator;
+    int result;
+
+    //remember the long name entries directly before each short entry
+    long_name_count = 0;
+    directory_iterator_init(&iterator, directory_cluster);
+    while ((result = directory_iterator_next(file_system, &iterator,
+                                              &entry)) == 1) {
+        if (entry.image_offset == entry_offset) {
+            break;
+        }
+        if (entry.name[0] != DELETED_ENTRY
+            && entry.attributes == ATTR_LONG_NAME
+            && long_name_count < MAX_LONG_NAME_ENTRIES) {
+            long_name_offsets[long_name_count++] = entry.image_offset;
+        } else {
+            long_name_count = 0;
+        }
+    }
+    if (result != 1) {
+        fprintf(stderr, "error cannot locate directory entry\n");
+        return 0;
+    }
+
+    //delete the short entry and its long name parts
+    if (!mark_deleted(file_system, entry_offset)) {
+        fprintf(stderr, "error cannot delete directory entry\n");
+        return 0;
+    }
+    for (index = 0; index < long_name_count; index++) {
+        mark_deleted(file_system, long_name_offsets[index]);
+    }
+    return 1;
+}

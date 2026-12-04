@@ -105,3 +105,123 @@ int command_mkdir(Fat32 *file_system, uint32_t directory_cluster,
     }
     return 1;
 }
+
+static int find_existing_entry(Fat32 *file_system,
+                               uint32_t directory_cluster, const char *name,
+                               DirectoryEntry *entry)
+{
+    int result;
+
+    //look up a name that must already exist
+    result = directory_find_entry(file_system, directory_cluster, name,
+                                  entry);
+    if (result < 0) {
+        fprintf(stderr, "error cannot search current directory\n");
+        return 0;
+    }
+    if (result == 0) {
+        fprintf(stderr, "error %s does not exist\n", name);
+        return 0;
+    }
+    return 1;
+}
+
+static int remove_entry_and_data(Fat32 *file_system,
+                                 uint32_t directory_cluster,
+                                 const DirectoryEntry *entry)
+{
+    //remove the entry first so it never points at freed clusters
+    if (!directory_delete_entry(file_system, directory_cluster,
+                                entry->image_offset)) {
+        return 0;
+    }
+    if (fat32_is_valid_cluster(file_system, entry->first_cluster)
+        && !fat32_free_cluster_chain(file_system, entry->first_cluster)) {
+        fprintf(stderr, "error cannot release cluster chain\n");
+        return 0;
+    }
+    return 1;
+}
+
+int command_rm(Fat32 *file_system, const OpenFileTable *open_files,
+               uint32_t directory_cluster, const char *file_name)
+{
+    char printable_name[DIRECTORY_PRINT_NAME_SIZE];
+    DirectoryEntry entry;
+
+    if (!find_existing_entry(file_system, directory_cluster, file_name,
+                             &entry)) {
+        return 0;
+    }
+    if ((entry.attributes & ATTR_DIRECTORY) != 0) {
+        fprintf(stderr, "error %s is a directory\n", file_name);
+        return 0;
+    }
+    directory_format_name(&entry, printable_name);
+    if (open_file_is_open(open_files, directory_cluster, printable_name)) {
+        fprintf(stderr, "error %s is open\n", file_name);
+        return 0;
+    }
+    return remove_entry_and_data(file_system, directory_cluster, &entry);
+}
+
+static int directory_is_empty(Fat32 *file_system, uint32_t cluster)
+{
+    char name[DIRECTORY_PRINT_NAME_SIZE];
+    DirectoryEntry entry;
+    DirectoryIterator iterator;
+    int result;
+
+    //allow only the dot and dot dot entries
+    directory_iterator_init(&iterator, cluster);
+    while ((result = directory_iterator_next(file_system, &iterator,
+                                              &entry)) == 1) {
+        if (!directory_entry_is_visible(&entry)) {
+            continue;
+        }
+        directory_format_name(&entry, name);
+        if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+            return 0;
+        }
+    }
+    return result == 0 ? 1 : -1;
+}
+
+int command_rmdir(Fat32 *file_system, const OpenFileTable *open_files,
+                  uint32_t directory_cluster, const char *directory_name)
+{
+    DirectoryEntry entry;
+    int empty;
+
+    if (strcmp(directory_name, ".") == 0
+        || strcmp(directory_name, "..") == 0) {
+        fprintf(stderr, "error cannot remove %s\n", directory_name);
+        return 0;
+    }
+    if (!find_existing_entry(file_system, directory_cluster,
+                             directory_name, &entry)) {
+        return 0;
+    }
+    if ((entry.attributes & ATTR_DIRECTORY) == 0) {
+        fprintf(stderr, "error %s is not a directory\n", directory_name);
+        return 0;
+    }
+    if (!fat32_is_valid_cluster(file_system, entry.first_cluster)) {
+        fprintf(stderr, "error directory has an invalid first cluster\n");
+        return 0;
+    }
+    if (open_file_in_directory(open_files, entry.first_cluster)) {
+        fprintf(stderr, "error a file is open in %s\n", directory_name);
+        return 0;
+    }
+
+    empty = directory_is_empty(file_system, entry.first_cluster);
+    if (empty < 0) {
+        return 0;
+    }
+    if (empty == 0) {
+        fprintf(stderr, "error %s is not empty\n", directory_name);
+        return 0;
+    }
+    return remove_entry_and_data(file_system, directory_cluster, &entry);
+}
