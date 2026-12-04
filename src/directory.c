@@ -419,8 +419,8 @@ static int mark_deleted(Fat32 *file_system, uint64_t offset)
     return fat32_write_at(file_system, offset, &marker, 1);
 }
 
-int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
-                           uint64_t entry_offset)
+static int delete_long_name(Fat32 *file_system, uint32_t directory_cluster,
+                            uint64_t entry_offset)
 {
     uint64_t long_name_offsets[MAX_LONG_NAME_ENTRIES];
     size_t long_name_count;
@@ -450,13 +450,122 @@ int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
         return 0;
     }
 
-    //delete the short entry and its long name parts
-    if (!mark_deleted(file_system, entry_offset)) {
+    //the long name parts no longer match the short entry
+    for (index = 0; index < long_name_count; index++) {
+        mark_deleted(file_system, long_name_offsets[index]);
+    }
+    return 1;
+}
+
+int directory_delete_entry(Fat32 *file_system, uint32_t directory_cluster,
+                           uint64_t entry_offset)
+{
+    if (!delete_long_name(file_system, directory_cluster, entry_offset)
+        || !mark_deleted(file_system, entry_offset)) {
         fprintf(stderr, "error cannot delete directory entry\n");
         return 0;
     }
-    for (index = 0; index < long_name_count; index++) {
-        mark_deleted(file_system, long_name_offsets[index]);
+    return 1;
+}
+
+static void set_first_cluster(unsigned char raw[DIRECTORY_ENTRY_SIZE],
+                              uint32_t cluster)
+{
+    write_u16_le(&raw[20], (uint16_t)(cluster >> 16));
+    write_u16_le(&raw[26], (uint16_t)(cluster & 0xffff));
+}
+
+int directory_update_file(Fat32 *file_system, uint64_t entry_offset,
+                          uint32_t first_cluster, uint32_t file_size)
+{
+    unsigned char raw[DIRECTORY_ENTRY_SIZE];
+    uint16_t fat_date;
+    uint16_t fat_time;
+
+    //record new file data in its existing directory entry
+    if (!fat32_read_at(file_system, entry_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot read directory entry\n");
+        return 0;
+    }
+    raw[11] |= ATTR_ARCHIVE;
+    current_fat_time(&fat_date, &fat_time);
+    write_u16_le(&raw[18], fat_date);
+    write_u16_le(&raw[22], fat_time);
+    write_u16_le(&raw[24], fat_date);
+    set_first_cluster(raw, first_cluster);
+    write_u32_le(&raw[28], file_size);
+
+    if (!fat32_write_at(file_system, entry_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot write directory entry\n");
+        return 0;
+    }
+    return 1;
+}
+
+int directory_rename_entry(Fat32 *file_system, uint32_t directory_cluster,
+                           uint64_t entry_offset,
+                           const unsigned char name[DIRECTORY_NAME_SIZE])
+{
+    //drop the old long name and store the new short name
+    if (!delete_long_name(file_system, directory_cluster, entry_offset)
+        || !fat32_write_at(file_system, entry_offset, name,
+                           DIRECTORY_NAME_SIZE)) {
+        fprintf(stderr, "error cannot rename directory entry\n");
+        return 0;
+    }
+    return 1;
+}
+
+int directory_move_entry(Fat32 *file_system, uint32_t source_directory,
+                         uint64_t entry_offset,
+                         uint32_t destination_directory)
+{
+    unsigned char raw[DIRECTORY_ENTRY_SIZE];
+    uint64_t slot_offset;
+
+    if (!fat32_read_at(file_system, entry_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot read directory entry\n");
+        return 0;
+    }
+    if (!directory_find_free_slot(file_system, destination_directory,
+                                  &slot_offset)) {
+        return 0;
+    }
+
+    //copy before deleting so a failure never loses the entry
+    if (!fat32_write_at(file_system, slot_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot write directory entry\n");
+        return 0;
+    }
+    return directory_delete_entry(file_system, source_directory,
+                                  entry_offset);
+}
+
+int directory_set_parent(Fat32 *file_system, uint32_t directory_cluster,
+                         uint32_t parent_cluster)
+{
+    unsigned char raw[DIRECTORY_ENTRY_SIZE];
+    uint64_t dot_dot_offset;
+
+    //the dot dot entry is the second entry of a directory
+    dot_dot_offset = fat32_cluster_offset(file_system, directory_cluster)
+                     + DIRECTORY_ENTRY_SIZE;
+    if (!fat32_read_at(file_system, dot_dot_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot read parent entry\n");
+        return 0;
+    }
+    if (raw[0] != '.' || raw[1] != '.') {
+        return 1;
+    }
+
+    //fat32 stores the root as cluster zero in a dot dot entry
+    if (parent_cluster == file_system->root_cluster) {
+        parent_cluster = 0;
+    }
+    set_first_cluster(raw, parent_cluster);
+    if (!fat32_write_at(file_system, dot_dot_offset, raw, sizeof(raw))) {
+        fprintf(stderr, "error cannot update parent entry\n");
+        return 0;
     }
     return 1;
 }

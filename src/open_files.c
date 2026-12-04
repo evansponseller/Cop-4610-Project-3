@@ -383,3 +383,178 @@ int open_file_in_directory(const OpenFileTable *table,
     }
     return 0;
 }
+
+static void undo_extension(Fat32 *file_system, uint32_t *first_cluster,
+                           uint32_t original_first, uint32_t original_last,
+                           uint32_t first_new)
+{
+    //release clusters added by a write that could not finish
+    if (original_first == 0) {
+        if (*first_cluster != 0) {
+            fat32_free_cluster_chain(file_system, *first_cluster);
+        }
+        *first_cluster = 0;
+        return;
+    }
+    if (first_new != 0) {
+        fat32_set_fat_entry(file_system, original_last, FAT32_END_OF_CHAIN);
+        fat32_free_cluster_chain(file_system, first_new);
+    }
+}
+
+static int extend_chain(Fat32 *file_system, uint32_t *first_cluster,
+                        uint64_t clusters_needed)
+{
+    uint32_t original_first;
+    uint32_t original_last;
+    uint32_t first_new;
+    uint32_t cluster;
+    uint32_t next_cluster;
+    uint64_t count;
+
+    //give an empty file its first cluster
+    original_first = *first_cluster;
+    original_last = 0;
+    first_new = 0;
+    if (*first_cluster == 0) {
+        if (!fat32_allocate_cluster(file_system, first_cluster)) {
+            return 0;
+        }
+    }
+
+    //follow the chain and append clusters until it is long enough
+    cluster = *first_cluster;
+    for (count = 1; count < clusters_needed; count++) {
+        if (!fat32_get_next_cluster(file_system, cluster, &next_cluster)) {
+            fprintf(stderr, "error cannot read file cluster chain\n");
+            undo_extension(file_system, first_cluster, original_first,
+                           original_last, first_new);
+            return 0;
+        }
+        if (fat32_is_end_of_chain(next_cluster)) {
+            if (!fat32_allocate_cluster(file_system, &next_cluster)
+                || !fat32_set_fat_entry(file_system, cluster,
+                                        next_cluster)) {
+                undo_extension(file_system, first_cluster, original_first,
+                               original_last, first_new);
+                return 0;
+            }
+            if (first_new == 0) {
+                original_last = cluster;
+                first_new = next_cluster;
+            }
+        } else if (!fat32_is_valid_cluster(file_system, next_cluster)) {
+            fprintf(stderr, "error file has an invalid cluster chain\n");
+            undo_extension(file_system, first_cluster, original_first,
+                           original_last, first_new);
+            return 0;
+        }
+        cluster = next_cluster;
+    }
+    return 1;
+}
+
+static int write_file_data(Fat32 *file_system, uint32_t first_cluster,
+                           uint64_t offset, const char *data, size_t length)
+{
+    uint32_t cluster;
+    uint64_t cluster_index;
+    uint64_t offset_in_cluster;
+    uint64_t chunk;
+
+    //walk to the cluster holding the starting offset
+    cluster = first_cluster;
+    for (cluster_index = offset / file_system->cluster_size;
+         cluster_index > 0; cluster_index--) {
+        if (!fat32_get_next_cluster(file_system, cluster, &cluster)) {
+            return 0;
+        }
+    }
+
+    //write one cluster sized piece at a time
+    offset_in_cluster = offset % file_system->cluster_size;
+    while (length > 0) {
+        chunk = file_system->cluster_size - offset_in_cluster;
+        if (chunk > length) {
+            chunk = length;
+        }
+        if (!fat32_write_at(file_system,
+                            fat32_cluster_offset(file_system, cluster)
+                                + offset_in_cluster,
+                            data, (size_t)chunk)) {
+            return 0;
+        }
+        data += chunk;
+        length -= (size_t)chunk;
+        offset_in_cluster = 0;
+        if (length > 0
+            && !fat32_get_next_cluster(file_system, cluster, &cluster)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int open_file_write(Fat32 *file_system, OpenFileTable *table,
+                    uint32_t parent_cluster, const char *name,
+                    const char *data, size_t length)
+{
+    DirectoryEntry entry;
+    char printable_name[DIRECTORY_PRINT_NAME_SIZE];
+    OpenFile *file;
+    uint64_t end_offset;
+    uint64_t clusters_needed;
+    uint32_t first_cluster;
+    uint32_t new_size;
+    int index;
+
+    //locate the file and check write permission
+    if (!find_directory_file(file_system, parent_cluster, name, &entry)) {
+        return 0;
+    }
+    directory_format_name(&entry, printable_name);
+    index = find_open_file(table, parent_cluster, printable_name);
+    if (index < 0) {
+        fprintf(stderr, "error file %s is not open\n", printable_name);
+        return 0;
+    }
+    file = &table->files[index];
+    if (!file->can_write) {
+        fprintf(stderr, "error file %s is not open for writing\n",
+                printable_name);
+        return 0;
+    }
+    if (length == 0) {
+        return 1;
+    }
+    end_offset = (uint64_t)file->offset + length;
+    if (end_offset > UINT32_MAX) {
+        fprintf(stderr, "error write would exceed the maximum file size\n");
+        return 0;
+    }
+
+    //make sure the cluster chain can hold every written byte
+    first_cluster = entry.first_cluster;
+    clusters_needed = (end_offset + file_system->cluster_size - 1)
+                      / file_system->cluster_size;
+    if (!extend_chain(file_system, &first_cluster, clusters_needed)) {
+        return 0;
+    }
+    if (!write_file_data(file_system, first_cluster, file->offset, data,
+                         length)) {
+        fprintf(stderr, "error cannot write file data\n");
+        return 0;
+    }
+
+    //grow the recorded size only when writing past the end
+    new_size = entry.file_size;
+    if (end_offset > new_size) {
+        new_size = (uint32_t)end_offset;
+    }
+    if (!directory_update_file(file_system, entry.image_offset,
+                               first_cluster, new_size)) {
+        return 0;
+    }
+    file->offset = (uint32_t)end_offset;
+    return 1;
+}

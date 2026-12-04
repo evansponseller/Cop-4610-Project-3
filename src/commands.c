@@ -225,3 +225,135 @@ int command_rmdir(Fat32 *file_system, const OpenFileTable *open_files,
     }
     return remove_entry_and_data(file_system, directory_cluster, &entry);
 }
+
+static int entry_is_open(const OpenFileTable *open_files,
+                         uint32_t directory_cluster,
+                         const DirectoryEntry *entry)
+{
+    char printable_name[DIRECTORY_PRINT_NAME_SIZE];
+
+    //a directory counts as open when a file inside it is open
+    if ((entry->attributes & ATTR_DIRECTORY) != 0) {
+        return open_file_in_directory(open_files, entry->first_cluster);
+    }
+    directory_format_name(entry, printable_name);
+    return open_file_is_open(open_files, directory_cluster, printable_name);
+}
+
+static int move_into_directory(Fat32 *file_system,
+                               uint32_t directory_cluster,
+                               const DirectoryEntry *source,
+                               const char *source_name,
+                               const DirectoryEntry *destination,
+                               const char *destination_name)
+{
+    DirectoryEntry collision;
+    uint32_t target_cluster;
+    int result;
+
+    //a zero cluster in dot dot means the root directory
+    target_cluster = destination->first_cluster;
+    if (target_cluster == 0) {
+        target_cluster = file_system->root_cluster;
+    }
+    if (target_cluster == source->first_cluster
+        || target_cluster == directory_cluster) {
+        fprintf(stderr, "error cannot move %s into %s\n", source_name,
+                destination_name);
+        return 0;
+    }
+
+    result = directory_find_entry(file_system, target_cluster, source_name,
+                                  &collision);
+    if (result < 0) {
+        fprintf(stderr, "error cannot search %s\n", destination_name);
+        return 0;
+    }
+    if (result == 1) {
+        fprintf(stderr, "error %s already exists in %s\n", source_name,
+                destination_name);
+        return 0;
+    }
+
+    if (!directory_move_entry(file_system, directory_cluster,
+                              source->image_offset, target_cluster)) {
+        return 0;
+    }
+    //a moved directory must point back to its new parent
+    if ((source->attributes & ATTR_DIRECTORY) != 0) {
+        return directory_set_parent(file_system, source->first_cluster,
+                                    target_cluster);
+    }
+    return 1;
+}
+
+int command_mv(Fat32 *file_system, const OpenFileTable *open_files,
+               uint32_t directory_cluster, const char *source_name,
+               const char *destination_name)
+{
+    unsigned char new_name[DIRECTORY_NAME_SIZE];
+    DirectoryEntry source;
+    DirectoryEntry destination;
+    int result;
+
+    if (strcmp(source_name, ".") == 0 || strcmp(source_name, "..") == 0) {
+        fprintf(stderr, "error cannot move %s\n", source_name);
+        return 0;
+    }
+    if (!find_existing_entry(file_system, directory_cluster, source_name,
+                             &source)) {
+        return 0;
+    }
+    if (entry_is_open(open_files, directory_cluster, &source)) {
+        fprintf(stderr, "error %s must be closed before moving\n",
+                source_name);
+        return 0;
+    }
+    if (strcmp(destination_name, ".") == 0) {
+        fprintf(stderr, "error %s is already in this directory\n",
+                source_name);
+        return 0;
+    }
+
+    result = directory_find_entry(file_system, directory_cluster,
+                                  destination_name, &destination);
+    if (result < 0) {
+        fprintf(stderr, "error cannot search current directory\n");
+        return 0;
+    }
+    if (result == 1) {
+        if ((destination.attributes & ATTR_DIRECTORY) == 0) {
+            fprintf(stderr, "error %s is a file\n", destination_name);
+            return 0;
+        }
+        return move_into_directory(file_system, directory_cluster, &source,
+                                   source_name, &destination,
+                                   destination_name);
+    }
+
+    //a destination that does not exist becomes the new name
+    if (strcmp(destination_name, "..") == 0
+        || !directory_make_short_name(destination_name, new_name)) {
+        fprintf(stderr, "error invalid name %s\n", destination_name);
+        return 0;
+    }
+    return directory_rename_entry(file_system, directory_cluster,
+                                  source.image_offset, new_name);
+}
+
+int command_write(Fat32 *file_system, OpenFileTable *open_files,
+                  uint32_t directory_cluster, const char *file_name,
+                  const char *quoted_text)
+{
+    size_t length;
+
+    //the string must be wrapped in double quotes
+    length = strlen(quoted_text);
+    if (length < 2 || quoted_text[0] != '"'
+        || quoted_text[length - 1] != '"') {
+        fprintf(stderr, "error string must be enclosed in quotes\n");
+        return 0;
+    }
+    return open_file_write(file_system, open_files, directory_cluster,
+                           file_name, quoted_text + 1, length - 2);
+}
