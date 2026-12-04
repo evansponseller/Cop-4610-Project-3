@@ -363,3 +363,23 @@ int open_file_read(Fat32 *file_system, OpenFileTable *table,
     putchar('\n');
     return 1;
 }
+
+int open_file_is_open(const OpenFileTable *table, uint32_t parent_cluster,
+                      const char *name)
+{
+    return find_open_file(table, parent_cluster, name) >= 0;
+}
+
+int open_file_in_directory(const OpenFileTable *table,
+                           uint32_t directory_cluster)
+{
+    size_t index;
+
+    for (index = 0; index < OPEN_FILE_LIMIT; index++) {
+        if (table->files[index].used
+            && table->files[index].parent_cluster == directory_cluster) {
+            return 1;
+        }
+    }
+    return 0;
+}

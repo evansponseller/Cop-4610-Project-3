@@ -49,3 +49,11 @@ int open_file_seek(Fat32 *file_system, OpenFileTable *table,
 int open_file_read(Fat32 *file_system, OpenFileTable *table,
                    uint32_t parent_cluster, const char *name,
                    uint64_t size);
+
+//report whether a file in the given directory is open
+int open_file_is_open(const OpenFileTable *table, uint32_t parent_cluster,
+                      const char *name);
+
+//report whether any open file lives in the given directory
+int open_file_in_directory(const OpenFileTable *table,
+                           uint32_t directory_cluster);
